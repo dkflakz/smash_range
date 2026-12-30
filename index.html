@@ -1134,7 +1134,8 @@
           popupBaseY: y,
           popupTimer: Math.random() * 2.5,
           popupUp: true,
-          isSky: extra.isSky || false
+          isSky: extra.isSky || false,
+          skyGravity: extra.skyGravity || 580
         };
       }
 
@@ -1275,19 +1276,34 @@
       }
 
       function spawnSkyWave() {
-        const count = 2 + Math.floor(Math.random() * 2);
+        const count = 2 + Math.floor(Math.random() * 3);
         const skyPool = ['clay', 'clay', 'bottle', 'barrel', 'piggy', 'vase'];
         for (let i = 0; i < count; i++) {
           const fromLeft = Math.random() < 0.5;
           const key = skyPool[Math.floor(Math.random() * skyPool.length)];
           const def = BASE_TYPES[key];
+
+          // 화면 크기에 맞춰 중앙 근처(가로 28% ~ 72%)에 정점이 오도록 포물선 역산
           const x = fromLeft ? -25 : W + 25;
-          const y = floorY - 70 - Math.random() * 140;
-          const vx = (fromLeft ? 1 : -1) * (240 + Math.random() * 190);
-          const vy = -(460 + Math.random() * 210);
+          const y = floorY - 45 - Math.random() * Math.min(150, floorY * 0.22);
+          const apexX = W * (0.28 + Math.random() * 0.44);
+          const minApexY = Math.max(100, floorY * 0.14);
+          const maxApexY = Math.max(minApexY + 60, floorY * 0.42);
+          const apexY = minApexY + Math.random() * (maxApexY - minApexY);
+
+          const rise = Math.max(110, y - apexY);
+          // 화면이 넓을수록 체공 시간을 살짝 늘려 조준하기 좋은 속도 유지
+          const widthFactor = Math.min(0.45, Math.max(0, (W - 700) / 2600));
+          const tApex = 1.05 + widthFactor + Math.random() * 0.35;
+
+          const skyGravity = (2 * rise) / (tApex * tApex);
+          const vy = -(2 * rise) / tApex;
+          const vx = (apexX - x) / tApex;
+
           objects.push(createTarget(def, x, y, {
             vx,
             vy,
+            skyGravity,
             vAngle: (Math.random() - 0.5) * 5,
             isSky: true
           }));
@@ -1941,7 +1957,7 @@
             const targetY = obj.popupUp ? obj.popupBaseY : obj.popupBaseY + obj.h + 18;
             obj.y += (targetY - obj.y) * Math.min(1, dt * 12);
           } else if (obj.isSky) {
-            obj.vy += 580 * dt;
+            obj.vy += (obj.skyGravity || 580) * dt;
             obj.x += obj.vx * dt;
             obj.y += obj.vy * dt;
             obj.angle += obj.vAngle * dt;
