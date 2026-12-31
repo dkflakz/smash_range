@@ -2213,14 +2213,11 @@
       }
       // 아직 받는 중인 그림: 옛날 도형을 먼저 보여 주지 않고 기다림 (못 불러왔을 때만 도형으로 그림)
       const waiting = (a) => !a.ok && !a.bad;
-      // 모드를 바꿨을 때 바로 나오도록 시작할 때 모든 그림을 미리 받아 둠
-      (function preloadArt() {
-        const first = ['items', 'bg_0', 'bg_3'].map(art);
-        const rest = () => ['boss', 'bg_1', 'bg_2', 'bg_4', 'bg_5', ...GIANT_CATALOG.map((g) => 'g_' + g.id)].forEach(art);
-        let left = first.length; const done = () => { if (--left === 0) rest(); };
-        first.forEach((a) => { a.img.addEventListener('load', done); a.img.addEventListener('error', done); });
-        setTimeout(rest, 2500);
-      })();
+      // 게임이 먼저 뜬 다음, 모드를 바꿨을 때 바로 나오도록 나머지 그림을 미리 받아 둠
+      function preloadArt() {
+        ['bg_0', 'bg_3', ...GIANT_CATALOG.map((g) => 'g_' + g.id), 'boss', 'bg_1', 'bg_2', 'bg_4', 'bg_5'].forEach(art);
+      }
+      art('items');
       // 맞았을 때 번쩍이는 흰색 그림
       function whiteOf(a) {
         if (!a.white) {
@@ -3444,6 +3441,7 @@
         updateHUD();
         lastTime = performance.now();
         requestAnimationFrame(gameLoop);
+        preloadArt();
       });
     })();
   </script>
