@@ -2204,13 +2204,23 @@
       function art(name) {
         let a = ART[name];
         if (!a) {
-          a = ART[name] = { img: new Image(), ok: false, white: null };
+          a = ART[name] = { img: new Image(), ok: false, bad: false, white: null };
           a.img.onload = () => { a.ok = true; };
+          a.img.onerror = () => { a.bad = true; };
           a.img.src = `assets/${name}.webp`;
         }
         return a;
       }
-      art('items');
+      // 아직 받는 중인 그림: 옛날 도형을 먼저 보여 주지 않고 기다림 (못 불러왔을 때만 도형으로 그림)
+      const waiting = (a) => !a.ok && !a.bad;
+      // 모드를 바꿨을 때 바로 나오도록 시작할 때 모든 그림을 미리 받아 둠
+      (function preloadArt() {
+        const first = ['items', 'bg_0', 'bg_3'].map(art);
+        const rest = () => ['boss', 'bg_1', 'bg_2', 'bg_4', 'bg_5', ...GIANT_CATALOG.map((g) => 'g_' + g.id)].forEach(art);
+        let left = first.length; const done = () => { if (--left === 0) rest(); };
+        first.forEach((a) => { a.img.addEventListener('load', done); a.img.addEventListener('error', done); });
+        setTimeout(rest, 2500);
+      })();
       // 맞았을 때 번쩍이는 흰색 그림
       function whiteOf(a) {
         if (!a.white) {
@@ -2308,7 +2318,7 @@
       const BG_OF = { depth3d: 1, sky: 2, chain: 3, giant: 3, zerog: 4, office: 5 };
       function drawBackgroundArt() {
         const a = art('bg_' + (BG_OF[currentMode] || 0));
-        if (!a.ok) return false;
+        if (!a.ok) return waiting(a);
         const h0 = currentMode === 'zerog' ? H : floorY + 26, k = Math.max(W / a.img.width, h0 / a.img.height), w = a.img.width * k, h = a.img.height * k;
         ctx.drawImage(a.img, (W - w) / 2, (h0 - h) * (currentMode === 'sky' ? 0.25 : 0.62), w, h);
         // 물건이 잘 보이도록 배경을 살짝 어둡게
@@ -2679,6 +2689,7 @@
         ctx.fillRect(-hw * 0.72, hh - 6, obj.w * 0.72, 6);
 
         const face = art('boss'), who = ['부장', '팀장', '상무', '과장', '대리', '차장', '대표', 'PM', '인사팀', '갑(甲)'].indexOf(obj.title);
+        if (waiting(face)) return;
         if (face.ok && who >= 0) {
           const s = obj.h * 1.02, sx = (who % 5) * 208 + 4, sy = Math.floor(who / 5) * 208 + 4;
           ctx.drawImage(face.img, sx, sy, 200, 200, -s / 2, hh - 4 - s, s, s);
@@ -2827,10 +2838,12 @@
         const fill = obj.hitFlash > 0 ? '#ffffff' : obj.color;
 
         if (obj.isGiant) {
-          if (!drawGiantArt(obj)) drawGiantObject(obj, hw, hh);
+          if (waiting(art('g_' + obj.giantSpec.id))) {
+            ctx.fillStyle = 'rgba(226, 232, 240, 0.75)'; ctx.font = 'bold 16px Noto Sans KR'; ctx.textAlign = 'center'; ctx.fillText('준비 중…', 0, 0);
+          } else if (!drawGiantArt(obj)) drawGiantObject(obj, hw, hh);
         } else if (obj.type === 'boss') {
           drawOfficeBoss(obj, hw, hh);
-        } else if (drawItemArt(obj, hw, hh)) {
+        } else if (waiting(art('items')) || drawItemArt(obj, hw, hh)) {
           // 그림으로 그림
         } else if (obj.type === 'bottle') {
           ctx.fillStyle = fill;
