@@ -2197,6 +2197,126 @@
       // =========================================================
       // 14. 렌더링 함수 (배경, 3D 사격장, 오브젝트, 직장상사, 자이언트, 조준경)
       // =========================================================
+      // =========================================================
+      // 그림: 못 불러오면 원래 도형으로 그림
+      // =========================================================
+      const ART = {};
+      function art(name) {
+        let a = ART[name];
+        if (!a) {
+          a = ART[name] = { img: new Image(), ok: false, white: null };
+          a.img.onload = () => { a.ok = true; };
+          a.img.src = `assets/${name}.webp`;
+        }
+        return a;
+      }
+      art('items');
+      // 맞았을 때 번쩍이는 흰색 그림
+      function whiteOf(a) {
+        if (!a.white) {
+          const c = document.createElement('canvas'); c.width = a.img.width; c.height = a.img.height;
+          const g = c.getContext('2d'); g.drawImage(a.img, 0, 0); g.globalCompositeOperation = 'source-in'; g.fillStyle = '#ffffff'; g.fillRect(0, 0, c.width, c.height);
+          a.white = c;
+        }
+        return a.white;
+      }
+      const ITEM_CELL = { crate: 3, monitor: 4, vase: 5, barrel: 6, clay: 9, popup: 10, printer: 11, papers: 12, keyboard: 13, coffee: 14, clock: 15 };
+      const ITEM_ASPECT = [0.603, 0.603, 0.603, 0.938, 0.902, 0.604, 0.671, 0.938, 0.935, 2.089, 1, 1.008, 0.957, 2.759, 0.773, 1];
+      function drawItemArt(obj, hw, hh) {
+        const a = art('items');
+        if (!a.ok) return false;
+        let k = ITEM_CELL[obj.type];
+        if (obj.type === 'bottle') k = obj.color === '#f59e0b' ? 2 : obj.color === '#06b6d4' ? 1 : 0;
+        else if (obj.type === 'piggy') k = obj.color === '#facc15' ? 8 : 7;
+        if (k === undefined) return false;
+        // 원래 크기 상자에 맞추고 바닥에 붙임 (비율 유지)
+        const asp = ITEM_ASPECT[k], h = Math.min(obj.h * 1.1, (obj.w * 1.32) / asp), size = asp >= 1 ? h * asp : h;
+        const sx = (k % 4) * 208 + 4, sy = Math.floor(k / 4) * 208 + 4;
+        const y = obj.type === 'clay' || obj.type === 'clock' ? h / 2 - size : hh - size;
+        ctx.drawImage(a.img, sx, sy, 200, 200, -size / 2, y, size, size);
+        if (obj.hitFlash > 0) { ctx.globalAlpha = 0.75; ctx.drawImage(whiteOf(a), sx, sy, 200, 200, -size / 2, y, size, size); ctx.globalAlpha = 1; }
+        return true;
+      }
+
+      // 초대형 구조물: 그림 한 장을 부품 30개 모양으로 나눠서, 부서진 부품만 사라지게 함
+      const GIANT_ART = {};
+      function giantArt(obj) {
+        const id = obj.giantSpec.id, a = art('g_' + id);
+        if (!a.ok) return null;
+        if (GIANT_ART[id]) return GIANT_ART[id];
+        const w = Math.round(obj.giantSpec.baseW * 1.1), h = Math.round(obj.giantSpec.baseH * 1.1);
+        const src = document.createElement('canvas'); src.width = w; src.height = h;
+        const g = src.getContext('2d', { willReadFrequently: true });
+        g.drawImage(a.img, 0, 0, w, h);
+        let data; try { data = g.getImageData(0, 0, w, h).data; } catch (e) { a.ok = false; return null; }
+        const rects = obj.parts.map((p) => [(p.nx + 0.5) * w, (p.ny + 0.5) * h, (p.nx + p.nw + 0.5) * w, (p.ny + p.nh + 0.5) * h]);
+        const owner = new Uint8Array(w * h).fill(255), box = rects.map(() => [w, h, 0, 0]);
+        for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+          if (data[(y * w + x) * 4 + 3] < 8) continue;
+          let best = 0, bd = Infinity;
+          for (let i = rects.length - 1; i >= 0; i--) {
+            const q = rects[i], dx = x < q[0] ? q[0] - x : x > q[2] ? x - q[2] : 0, dy = y < q[1] ? q[1] - y : y > q[3] ? y - q[3] : 0, d = dx * dx + dy * dy;
+            if (d < bd) { bd = d; best = i; if (d === 0) break; }
+          }
+          owner[y * w + x] = best;
+          const b = box[best]; if (x < b[0]) b[0] = x; if (y < b[1]) b[1] = y; if (x > b[2]) b[2] = x; if (y > b[3]) b[3] = y;
+        }
+        const make = (i, white) => {
+          const [x0, y0, x1, y1] = box[i]; if (x1 < x0) return null;
+          const c = document.createElement('canvas'); c.width = x1 - x0 + 1; c.height = y1 - y0 + 1;
+          const cg = c.getContext('2d'), im = cg.createImageData(c.width, c.height);
+          for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+            const s = y * w + x; if (owner[s] !== i) continue;
+            const t = ((y - y0) * c.width + x - x0) * 4;
+            // 부품 경계에는 얇은 이음새를 그려 어디가 부서지는지 보이게 함
+            const seam = (x < w - 1 && owner[s + 1] !== i && owner[s + 1] !== 255) || (y < h - 1 && owner[s + w] !== i && owner[s + w] !== 255) ? 0.55 : 1;
+            for (let k = 0; k < 3; k++) im.data[t + k] = white ? 255 : data[s * 4 + k] * seam;
+            im.data[t + 3] = data[s * 4 + 3];
+          }
+          cg.putImageData(im, 0, 0); return { c, x: x0 / w - 0.5, y: y0 / h - 0.5, w: c.width / w, h: c.height / h };
+        };
+        // 부서진 자리에 보이는 어두운 뼈대
+        const frame = document.createElement('canvas'); frame.width = w; frame.height = h;
+        const fg = frame.getContext('2d'); fg.drawImage(src, 0, 0); fg.globalCompositeOperation = 'source-in'; fg.fillStyle = obj.innerColor; fg.fillRect(0, 0, w, h);
+        fg.globalCompositeOperation = 'source-atop'; fg.strokeStyle = 'rgba(148,163,184,.3)'; fg.lineWidth = 2;
+        for (let x = 0; x < w; x += 34) { fg.beginPath(); fg.moveTo(x, 0); fg.lineTo(x + 40, h); fg.stroke(); }
+        for (let y = 0; y < h; y += 34) { fg.beginPath(); fg.moveTo(0, y); fg.lineTo(w, y); fg.stroke(); }
+        const res = GIANT_ART[id] = { frame, parts: obj.parts.map((_, i) => make(i, false)), white: [], make };
+        return res;
+      }
+      function drawGiantArt(obj) {
+        const G = giantArt(obj);
+        if (!G) return false;
+        ctx.drawImage(G.frame, -obj.w / 2, -obj.h / 2, obj.w, obj.h);
+        obj.parts.forEach((p, i) => {
+          if (p.broken) return;
+          const q = G.parts[i]; if (!q) return;
+          ctx.drawImage(q.c, q.x * obj.w, q.y * obj.h, q.w * obj.w, q.h * obj.h);
+          if (p.hitFlash > 0) {
+            const f = G.white[i] || (G.white[i] = G.make(i, true));
+            ctx.globalAlpha = 0.7; ctx.drawImage(f.c, q.x * obj.w, q.y * obj.h, q.w * obj.w, q.h * obj.h); ctx.globalAlpha = 1;
+          }
+          if (p.hp < p.maxHp * 0.7) {
+            const px = p.nx * obj.w, py = p.ny * obj.h, pw = p.nw * obj.w, ph = p.nh * obj.h;
+            ctx.strokeStyle = 'rgba(15, 23, 42, 0.8)'; ctx.lineWidth = 2;
+            ctx.beginPath(); ctx.moveTo(px + pw * 0.2, py + ph * 0.2); ctx.lineTo(px + pw * 0.55, py + ph * 0.5); ctx.lineTo(px + pw * 0.8, py + ph * 0.3); ctx.moveTo(px + pw * 0.55, py + ph * 0.5); ctx.lineTo(px + pw * 0.35, py + ph * 0.85); ctx.stroke();
+          }
+        });
+        return true;
+      }
+
+      const BG_OF = { depth3d: 1, sky: 2, chain: 3, giant: 3, zerog: 4, office: 5 };
+      function drawBackgroundArt() {
+        const a = art('bg_' + (BG_OF[currentMode] || 0));
+        if (!a.ok) return false;
+        const h0 = currentMode === 'zerog' ? H : floorY + 26, k = Math.max(W / a.img.width, h0 / a.img.height), w = a.img.width * k, h = a.img.height * k;
+        ctx.drawImage(a.img, (W - w) / 2, (h0 - h) * (currentMode === 'sky' ? 0.25 : 0.62), w, h);
+        // 물건이 잘 보이도록 배경을 살짝 어둡게
+        ctx.fillStyle = 'rgba(8, 12, 24, 0.34)';
+        ctx.fillRect(0, 0, W, H);
+        return true;
+      }
+
       function drawBackground() {
         const bgGrad = ctx.createLinearGradient(0, 0, 0, H);
         if (currentMode === 'office') {
@@ -2211,11 +2331,13 @@
         }
         ctx.fillStyle = bgGrad;
         ctx.fillRect(0, 0, W, H);
+        const hasArt = drawBackgroundArt();
 
         if (currentMode === 'depth3d') {
           draw3DRangeBackground();
         } else {
-          // 기본 산업용 그리드 배경
+          // 기본 산업용 그리드 배경 (그림이 있으면 생략)
+          if (!hasArt) {
           ctx.strokeStyle = 'rgba(148, 163, 184, 0.06)';
           ctx.lineWidth = 1;
           const step = 48;
@@ -2223,12 +2345,21 @@
           for (let x = 0; x < W; x += step) { ctx.moveTo(x, 0); ctx.lineTo(x, floorY); }
           for (let y = 0; y < floorY; y += step) { ctx.moveTo(0, y); ctx.lineTo(W, y); }
           ctx.stroke();
+          }
 
           // 선반 그리기 (클래식 / 타임어택 / 오피스 / 무빙 레일)
           if (['classic', 'timeattack', 'office', 'moving'].includes(currentMode)) {
             shelves.forEach((shelf) => {
-              ctx.fillStyle = currentMode === 'office' ? '#475569' : '#1e293b';
-              ctx.fillRect(shelf.x, shelf.y, shelf.w, shelf.h);
+              if (hasArt && currentMode !== 'office') {
+                // 나무 선반
+                const g = ctx.createLinearGradient(0, shelf.y, 0, shelf.y + shelf.h + 5);
+                g.addColorStop(0, '#a16a3a'); g.addColorStop(0.45, '#7a4a24'); g.addColorStop(1, '#4a2a12');
+                ctx.fillStyle = 'rgba(0,0,0,.35)'; ctx.fillRect(shelf.x + 6, shelf.y + shelf.h + 5, shelf.w - 12, 7);
+                ctx.fillStyle = g; ctx.beginPath(); ctx.roundRect(shelf.x, shelf.y, shelf.w, shelf.h + 5, 4); ctx.fill();
+              } else {
+                ctx.fillStyle = currentMode === 'office' ? '#475569' : '#1e293b';
+                ctx.fillRect(shelf.x, shelf.y, shelf.w, shelf.h);
+              }
               ctx.fillStyle = currentMode === 'moving' ? '#f97316' : '#38bdf8';
               ctx.fillRect(shelf.x, shelf.y, shelf.w, 3);
             });
@@ -2255,6 +2386,7 @@
         const by = vpY - backH * 0.34;
         const bw = backW;
         const bh = backH;
+        if (!(ART.bg_1 && ART.bg_1.ok)) {
 
         // 천장
         const ceilGrad = ctx.createLinearGradient(0, 0, 0, by);
@@ -2362,6 +2494,7 @@
         }
         ctx.stroke();
 
+        }
         // 하단 여백 바닥
         ctx.fillStyle = '#090d16';
         ctx.fillRect(0, floorY, W, H - floorY);
@@ -2545,6 +2678,12 @@
         ctx.fillStyle = '#334155';
         ctx.fillRect(-hw * 0.72, hh - 6, obj.w * 0.72, 6);
 
+        const face = art('boss'), who = ['부장', '팀장', '상무', '과장', '대리', '차장', '대표', 'PM', '인사팀', '갑(甲)'].indexOf(obj.title);
+        if (face.ok && who >= 0) {
+          const s = obj.h * 1.02, sx = (who % 5) * 208 + 4, sy = Math.floor(who / 5) * 208 + 4;
+          ctx.drawImage(face.img, sx, sy, 200, 200, -s / 2, hh - 4 - s, s, s);
+          if (flash) { ctx.globalAlpha = 0.7; ctx.drawImage(whiteOf(face), sx, sy, 200, 200, -s / 2, hh - 4 - s, s, s); ctx.globalAlpha = 1; }
+        } else {
         // 스탠디 외곽판
         ctx.fillStyle = flash ? '#ffffff' : '#f8fafc';
         ctx.beginPath();
@@ -2642,6 +2781,7 @@
         ctx.arc(0, headY + 8, 3.5, 0, Math.PI * 2);
         ctx.fill();
 
+        }
         // 직급 명찰
         ctx.fillStyle = '#facc15';
         ctx.beginPath();
@@ -2653,7 +2793,8 @@
         ctx.textBaseline = 'middle';
         ctx.fillText(obj.title, 0, hh - 16.5);
 
-        // 상단 대사 말풍선
+        // 상단 대사 말풍선 (그림 머리를 가리지 않게 위로)
+        if (face.ok) ctx.translate(0, -13);
         ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
         ctx.beginPath();
         ctx.roundRect(-hw - 8, -hh - 10, obj.w + 16, 18, 6);
@@ -2686,9 +2827,11 @@
         const fill = obj.hitFlash > 0 ? '#ffffff' : obj.color;
 
         if (obj.isGiant) {
-          drawGiantObject(obj, hw, hh);
+          if (!drawGiantArt(obj)) drawGiantObject(obj, hw, hh);
         } else if (obj.type === 'boss') {
           drawOfficeBoss(obj, hw, hh);
+        } else if (drawItemArt(obj, hw, hh)) {
+          // 그림으로 그림
         } else if (obj.type === 'bottle') {
           ctx.fillStyle = fill;
           ctx.beginPath();
